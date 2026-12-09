@@ -80,7 +80,7 @@ class ugreendiscuz(_PluginBase):
     plugin_name = "绿联论坛签到"
     plugin_desc = "自动登录或手动Cookie，执行绿联社区每日打卡；展示连续签到天数、用户资料与积分变化"
     plugin_icon = "https://raw.githubusercontent.com/madrays/MoviePilot-Plugins/main/icons/lvlian.jpg"
-    plugin_version = "3.0.1"
+    plugin_version = "3.0.2"
     plugin_author = "madrays"
     author_url = "https://github.com/madrays"
     plugin_config_prefix = "ugreendiscuz_"
@@ -91,6 +91,8 @@ class ugreendiscuz(_PluginBase):
     _notify = True
     _onlyonce = False
     _cron = "0 8 * * *"
+    _random_time = True
+    _random_minutes = 60
     _cookie = ""
     _username = ""
     _password = ""
@@ -104,6 +106,11 @@ class ugreendiscuz(_PluginBase):
             self._notify = config.get("notify", True)
             self._onlyonce = config.get("onlyonce", False)
             self._cron = config.get("cron", "0 8 * * *")
+            self._random_time = config.get("random_time", True)
+            try:
+                self._random_minutes = min(360, max(1, int(config.get("random_minutes", 60))))
+            except (TypeError, ValueError, OverflowError):
+                self._random_minutes = 60
             self._cookie = (config.get("cookie") or "").strip()
             self._username = (config.get("username") or "").strip()
             self._password = (config.get("password") or "").strip()
@@ -120,6 +127,8 @@ class ugreendiscuz(_PluginBase):
                 "notify": self._notify,
                 "cookie": self._cookie,
                 "cron": self._cron,
+                "random_time": self._random_time,
+                "random_minutes": self._random_minutes,
                 "onlyonce": False,
                 "username": self._username,
                 "password": self._password,
@@ -128,7 +137,8 @@ class ugreendiscuz(_PluginBase):
             if self._scheduler.get_jobs():
                 self._scheduler.start()
         if self._enabled and self._cron:
-            logger.info(f"注册定时服务: {self._cron}")
+            timing = f"随机延迟 0～{self._random_minutes} 分钟" if self._random_time else "按固定时间执行"
+            logger.info(f"注册定时服务: {self._cron}，{timing}")
 
     def sign(self):
         logger.info("开始绿联社区每日打卡")
@@ -409,6 +419,8 @@ class ugreendiscuz(_PluginBase):
                         "notify": self._notify,
                         "cookie": self._cookie,
                         "cron": self._cron,
+                        "random_time": self._random_time,
+                        "random_minutes": self._random_minutes,
                         "onlyonce": self._onlyonce,
                         "username": self._username,
                         "password": self._password,
@@ -747,6 +759,8 @@ class ugreendiscuz(_PluginBase):
                     "notify": self._notify,
                     "cookie": self._cookie,
                     "cron": self._cron,
+                    "random_time": self._random_time,
+                    "random_minutes": self._random_minutes,
                     "onlyonce": self._onlyonce,
                     "username": self._username,
                     "password": self._password,
@@ -819,10 +833,13 @@ class ugreendiscuz(_PluginBase):
 
     def get_service(self) -> List[Dict[str, Any]]:
         if self._enabled and self._cron:
+            trigger = CronTrigger.from_crontab(self._cron, timezone=settings.TZ)
+            # 每次计算下一次触发时间时重新随机，由调度器等待，不占用签到线程。
+            trigger.jitter = self._random_minutes * 60 if self._random_time else None
             return [{
                 "id": "ugreendiscuz",
                 "name": "绿联论坛签到",
-                "trigger": CronTrigger.from_crontab(self._cron),
+                "trigger": trigger,
                 "func": self.sign,
                 "kwargs": {}
             }]
@@ -864,6 +881,15 @@ class ugreendiscuz(_PluginBase):
                         {'component': 'VCol', 'props': {'cols': 12, 'md': 6}, 'content': [{'component': 'VCronField', 'props': {'model': 'cron', 'label': '签到周期'}}]},
                         {'component': 'VCol', 'props': {'cols': 12, 'md': 6}, 'content': [{'component': 'VTextField', 'props': {'model': 'history_days', 'label': '历史保留天数', 'type': 'number', 'placeholder': '30'}}]},
                     ]},
+                    {'component': 'VRow', 'content': [
+                        {'component': 'VCol', 'props': {'cols': 12, 'md': 6}, 'content': [{'component': 'VSwitch', 'props': {'model': 'random_time', 'label': '随机签到时间'}}]},
+                        {'component': 'VCol', 'props': {'cols': 12, 'md': 6}, 'content': [{'component': 'VTextField', 'props': {'model': 'random_minutes', 'label': '最大随机延迟（分钟）', 'type': 'number', 'min': 1, 'max': 360, 'placeholder': '60'}}]},
+                    ]},
+                    {'component': 'VRow', 'content': [
+                        {'component': 'VCol', 'props': {'cols': 12}, 'content': [
+                            {'component': 'VAlert', 'props': {'type': 'info', 'variant': 'tonal', 'text': '随机签到默认开启。每次定时任务会在计划时间后随机延迟 0～最大延迟分钟，范围为 1～360 分钟。例如每天 08:00、最大延迟 60 分钟，则每天在 08:00～09:00 随机执行；关闭后按原计划时间执行。“立即运行一次”不受随机延迟影响。'}}
+                        ]},
+                    ]},
                 ]
             }
         ], {
@@ -872,6 +898,8 @@ class ugreendiscuz(_PluginBase):
             "onlyonce": False,
             "cookie": "",
             "cron": "0 8 * * *",
+            "random_time": True,
+            "random_minutes": 60,
             "username": "",
             "password": "",
             "history_days": 30,
